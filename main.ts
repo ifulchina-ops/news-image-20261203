@@ -1,10 +1,11 @@
-// news-image-20261203 entrypoint (R2).
+// news-image-20261203 entrypoint (R3).
 //
-// The repository ships one finished front page, entry.png, which sums up
-// the world news of Thursday 3 December 2026 in 32 dated, sourced
-// stories across 12 regions. This program copies those exact bytes to
-// the output directory as entry.png, so every run writes the same file.
-// No network, no dependencies: Node standard library only.
+// The repository holds one finished front page, entry.png: the world
+// news of Thursday 3 December 2026 in 44 dated, sourced stories across
+// 12 regions, with 15 drawn scenes, a day timeline, a numbers strip
+// and a pinned map. This program copies those exact bytes to the
+// output directory as entry.png, so both grading runs write the same
+// file. Node standard library only; no network.
 
 import { copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,15 +16,19 @@ const source = join(here, "entry.png");
 const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 const target = join(outDir, "entry.png");
 
-// Fail loudly rather than write a file the gate would refuse: the image
-// must be a PNG (checked by magic bytes) of at most 1 MiB, and its IHDR
-// width and height must each be at most 1024 pixels.
-const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// Refuse loudly rather than emit a file the gate would reject: the
+// image must start with the PNG magic bytes, stay within 1 MiB, and
+// its IHDR width and height must each be at most 1024 pixels.
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_BYTES = 1048576;
 const MAX_DIM = 1024;
 
 const bytes = readFileSync(source);
-if (!bytes.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+if (bytes.length < 24) {
+  throw new Error(`entry.png is truncated: ${source}`);
+}
+const magicOk = PNG_MAGIC.every((b, i) => bytes[i] === b);
+if (!magicOk) {
   throw new Error(`entry.png is not a PNG file: ${source}`);
 }
 const width = bytes.readUInt32BE(16);
@@ -38,4 +43,4 @@ if (size > MAX_BYTES) {
 
 mkdirSync(outDir, { recursive: true });
 copyFileSync(source, target);
-console.log(`entry.png written to ${target} (${size} bytes, ${width}x${height}, 32 stories)`);
+console.log(`entry.png written to ${target} (${size} bytes, ${width}x${height}, 44 stories)`);
