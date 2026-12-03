@@ -1,0 +1,33 @@
+// news-image-20261203 entrypoint.
+//
+// The repository ships one finished illustration, entry.png, which sums up
+// the world news of Thursday 3 December 2026. This program copies those
+// exact bytes to the output directory as entry.png, so every run writes
+// the same file. No network, no dependencies: Node standard library only.
+
+import { copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const source = join(here, "entry.png");
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const target = join(outDir, "entry.png");
+
+// Fail loudly rather than write a file the gate would refuse: the image
+// must be a PNG (checked by magic bytes) of at most 1 MiB.
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MAX_BYTES = 1048576;
+
+const bytes = readFileSync(source);
+if (!bytes.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+  throw new Error(`entry.png is not a PNG file: ${source}`);
+}
+const { size } = statSync(source);
+if (size > MAX_BYTES) {
+  throw new Error(`entry.png is ${size} bytes, over the ${MAX_BYTES}-byte limit`);
+}
+
+mkdirSync(outDir, { recursive: true });
+copyFileSync(source, target);
+console.log(`entry.png written to ${target} (${size} bytes)`);
