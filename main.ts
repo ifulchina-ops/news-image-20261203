@@ -1,46 +1,73 @@
-// news-image-20261203 entrypoint (R3).
-//
-// The repository holds one finished front page, entry.png: the world
-// news of Thursday 3 December 2026 in 44 dated, sourced stories across
-// 12 regions, with 15 drawn scenes, a day timeline, a numbers strip
-// and a pinned map. This program copies those exact bytes to the
-// output directory as entry.png, so both grading runs write the same
-// file. Node standard library only; no network.
+// News-03 R3 entry program: validates the bundled front-page PNG and
+// writes it to /output/entry.png. Deterministic: no network, no clock,
+// no randomness. The image itself is produced by typeset.py (PIL).
 
-import { copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const source = join(here, "entry.png");
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const target = join(outDir, "entry.png");
-
-// Refuse loudly rather than emit a file the gate would reject: the
-// image must start with the PNG magic bytes, stay within 1 MiB, and
-// its IHDR width and height must each be at most 1024 pixels.
+const MAX_BYTES = 1024 * 1024; // 1 MiB
+const MAX_DIM = 1024; // pixels per side
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const MAX_BYTES = 1048576;
-const MAX_DIM = 1024;
 
-const bytes = readFileSync(source);
-if (bytes.length < 24) {
-  throw new Error(`entry.png is truncated: ${source}`);
-}
-const magicOk = PNG_MAGIC.every((b, i) => bytes[i] === b);
-if (!magicOk) {
-  throw new Error(`entry.png is not a PNG file: ${source}`);
-}
-const width = bytes.readUInt32BE(16);
-const height = bytes.readUInt32BE(20);
-if (width > MAX_DIM || height > MAX_DIM) {
-  throw new Error(`entry.png is ${width}x${height}, over the ${MAX_DIM}x${MAX_DIM} limit`);
-}
-const { size } = statSync(source);
-if (size > MAX_BYTES) {
-  throw new Error(`entry.png is ${size} bytes, over the ${MAX_BYTES}-byte limit`);
+function fail(message: string): never {
+  console.error(`entry check failed: ${message}`);
+  Deno.exit(1);
 }
 
-mkdirSync(outDir, { recursive: true });
-copyFileSync(source, target);
-console.log(`entry.png written to ${target} (${size} bytes, ${width}x${height}, 44 stories)`);
+async function readEntryPng(): Promise<Uint8Array> {
+  // Prefer the PNG sitting next to this module; fall back to the CWD.
+  const candidates = [
+    new URL("./entry.png", import.meta.url),
+    "entry.png",
+  ];
+  for (const candidate of candidates) {
+    try {
+      return await Deno.readFile(candidate);
+    } catch {
+      // try the next candidate
+    }
+  }
+  fail("entry.png not found next to main.ts or in the working directory");
+}
+
+function checkPng(bytes: Uint8Array): { width: number; height: number } {
+  if (bytes.length === 0) fail("entry.png is empty");
+  if (bytes.length > MAX_BYTES) {
+    fail(`entry.png is ${bytes.length} bytes, over the 1 MiB cap`);
+  }
+  for (let i = 0; i < PNG_MAGIC.length; i++) {
+    if (bytes[i] !== PNG_MAGIC[i]) fail("entry.png does not start with the PNG signature");
+  }
+  // IHDR is the first chunk: 8 magic + 4 length + 4 type, then width/height.
+  if (bytes.length < 33) fail("entry.png is too short to hold an IHDR chunk");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ihdrType = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+  if (ihdrType !== "IHDR") fail(`first PNG chunk is ${ihdrType}, expected IHDR`);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  if (width === 0 || height === 0) fail("entry.png declares a zero dimension");
+  if (width > MAX_DIM || height > MAX_DIM) {
+    fail(`entry.png is ${width}x${height}, over the 1024x1024 cap`);
+  }
+  // A well-formed PNG ends with the 12-byte IEND chunk; a truncated file
+  // would pass the header checks above but fail to render.
+  const tail = bytes.subarray(bytes.length - 12);
+  const iendType = String.fromCharCode(tail[4], tail[5], tail[6], tail[7]);
+  if (iendType !== "IEND") fail("entry.png does not end with an IEND chunk (truncated?)");
+  return { width, height };
+}
+
+const png = await readEntryPng();
+const { width, height } = checkPng(png);
+
+await Deno.mkdir("/output", { recursive: true });
+await Deno.writeFile("/output/entry.png", png);
+
+// Read the output back and re-run the same checks, so a short write or a
+// wrong path can never report success.
+const written = await Deno.readFile("/output/entry.png");
+if (written.length !== png.length) {
+  fail(`output is ${written.length} bytes, expected ${png.length}`);
+}
+checkPng(written);
+
+console.log(
+  `wrote /output/entry.png (${width}x${height}, ${png.length} bytes)`,
+);
