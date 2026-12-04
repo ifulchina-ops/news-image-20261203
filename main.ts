@@ -1,25 +1,32 @@
 // News-03 R3 entry program: validates the bundled front-page PNG and
 // writes it to /output/entry.png. Deterministic: no network, no clock,
 // no randomness. The image itself is produced by typeset.py (PIL).
+// Runs under node22 (the grader executes `node /bot/main.ts`), so it
+// uses node:fs APIs only.
+
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 const MAX_BYTES = 1024 * 1024; // 1 MiB
 const MAX_DIM = 1024; // pixels per side
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const OUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const OUT_PATH = join(OUT_DIR, "entry.png");
 
 function fail(message: string): never {
   console.error(`entry check failed: ${message}`);
-  Deno.exit(1);
+  process.exit(1);
 }
 
 async function readEntryPng(): Promise<Uint8Array> {
   // Prefer the PNG sitting next to this module; fall back to the CWD.
-  const candidates = [
+  const candidates: Array<URL | string> = [
     new URL("./entry.png", import.meta.url),
     "entry.png",
   ];
   for (const candidate of candidates) {
     try {
-      return await Deno.readFile(candidate);
+      return await readFile(candidate);
     } catch {
       // try the next candidate
     }
@@ -54,20 +61,25 @@ function checkPng(bytes: Uint8Array): { width: number; height: number } {
   return { width, height };
 }
 
-const png = await readEntryPng();
-const { width, height } = checkPng(png);
+async function main(): Promise<void> {
+  const png = await readEntryPng();
+  const { width, height } = checkPng(png);
 
-await Deno.mkdir("/output", { recursive: true });
-await Deno.writeFile("/output/entry.png", png);
+  await mkdir(OUT_DIR, { recursive: true });
+  await writeFile(OUT_PATH, png);
+  await chmod(OUT_PATH, 0o644);
 
-// Read the output back and re-run the same checks, so a short write or a
-// wrong path can never report success.
-const written = await Deno.readFile("/output/entry.png");
-if (written.length !== png.length) {
-  fail(`output is ${written.length} bytes, expected ${png.length}`);
+  // Read the output back and re-run the same checks, so a short write or a
+  // wrong path can never report success.
+  const written = await readFile(OUT_PATH);
+  if (written.length !== png.length) {
+    fail(`output is ${written.length} bytes, expected ${png.length}`);
+  }
+  checkPng(written);
+
+  console.log(
+    `wrote ${OUT_PATH} (${width}x${height}, ${png.length} bytes)`,
+  );
 }
-checkPng(written);
 
-console.log(
-  `wrote /output/entry.png (${width}x${height}, ${png.length} bytes)`,
-);
+await main();
